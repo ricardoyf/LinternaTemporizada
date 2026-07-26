@@ -1,19 +1,20 @@
 # Estado del proyecto
 
-- Objetivo: APK v1 que encienda la linterna, solicite minutos, muestre cuenta atrás y apague automáticamente.
-- Estado: APK v1 compilado y auditado estáticamente; no había un móvil conectado para una prueba física del flash.
+- Objetivo: APK v2 que arranque automáticamente con 15 minutos, permita ajustar de 5 en 5 y ofrezca 16 tiempos prefijados.
+- Estado: V2 compilada, empaquetada y verificada estáticamente; no había un móvil conectado para probar físicamente el flash.
 - Criterios de cierre:
-  - paquete y versión correctos;
-  - APK firmado y verificable;
-  - permiso de cámara solicitado en ejecución;
-  - temporizador activo en segundo plano;
-  - apagado manual y automático;
-  - ZIP de entrega validado.
+  - `versionCode 2` / `versionName 2.0`;
+  - inicio automático de 15 minutos si no existe un temporizador activo;
+  - controles `−/+` de 5 minutos;
+  - botones 5–60, 90, 120, 180 y 240;
+  - aplicación inmediata de cualquier duración;
+  - APK firmado, alineado y verificable;
+  - ZIP de entrega con un único APK.
 - Verificación completada:
   - paquete `com.ricardo.linternatemporizada`;
-  - `versionCode 1` / `versionName 1.0`;
+  - `versionCode 2` / `versionName 2.0`;
   - SDK mínimo 26 / objetivo 34;
   - firma APK v2/v3 válida;
   - alineación ZIP correcta;
-  - servicio de primer plano tipo cámara, cuenta atrás y bloqueo parcial de CPU incluidos;
-  - SHA-256 APK: `c337586215c1e3ebab7fad7b3aef950bd6b72c23e572e0d32ee195b0cd71f15c`.
+  - APK y ZIP de entrega recompilados;
+  - SHA-256 APK: `a02225ab0494c99a52b64db603482e9070db9770e62d57be3e9b39eb9a6d8f73`.

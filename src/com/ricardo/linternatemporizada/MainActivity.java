@@ -5,28 +5,41 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 41;
+    private static final int DEFAULT_MINUTES = 15;
+    private static final int MIN_MINUTES = 5;
     private static final int MAX_MINUTES = 1440;
+    private static final int STEP_MINUTES = 5;
+    private static final String STATE_SELECTED_MINUTES = "selected_minutes";
+    private static final int[] PRESET_MINUTES = {
+            5, 10, 15, 20,
+            25, 30, 35, 40,
+            45, 50, 55, 60,
+            90, 120, 180, 240
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final List<Button> presetButtons = new ArrayList<Button>();
     private final Runnable refreshRunnable = new Runnable() {
         @Override
         public void run() {
@@ -35,25 +48,48 @@ public class MainActivity extends Activity {
         }
     };
 
-    private EditText minutesInput;
     private TextView countdown;
     private TextView status;
+    private TextView selectedMinutesText;
     private Button startButton;
     private Button stopButton;
+    private int selectedMinutes = DEFAULT_MINUTES;
     private int pendingMinutes;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            selectedMinutes = savedInstanceState.getInt(
+                    STATE_SELECTED_MINUTES,
+                    DEFAULT_MINUTES);
+        }
         buildUi();
         refreshStatus();
+
+        if (savedInstanceState == null && !isTorchActive()) {
+            countdown.setText(formatRemaining(DEFAULT_MINUTES * 60_000L));
+            status.setText("Iniciando linterna…");
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    requestStart();
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt(STATE_SELECTED_MINUTES, selectedMinutes);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         handler.removeCallbacks(refreshRunnable);
-        handler.post(refreshRunnable);
+        handler.postDelayed(refreshRunnable, 500);
     }
 
     @Override
@@ -63,77 +99,159 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setBackgroundColor(Color.rgb(16, 17, 20));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(28), dp(36), dp(28), dp(28));
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setPadding(dp(18), dp(18), dp(18), dp(18));
 
         TextView title = new TextView(this);
         title.setText("Linterna temporizada");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(28);
+        title.setTextSize(24);
         title.setGravity(Gravity.CENTER);
         root.addView(title, matchWrap());
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Introduce los minutos y enciende la linterna.");
-        subtitle.setTextColor(Color.rgb(190, 193, 200));
-        subtitle.setTextSize(16);
+        subtitle.setText("Arranque automático: 15 minutos");
+        subtitle.setTextColor(Color.rgb(180, 183, 190));
+        subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subtitleParams = matchWrap();
-        subtitleParams.setMargins(0, dp(10), 0, dp(30));
+        subtitleParams.setMargins(0, dp(3), 0, dp(8));
         root.addView(subtitle, subtitleParams);
 
         countdown = new TextView(this);
-        countdown.setText("00:00");
+        countdown.setText("15:00");
         countdown.setTextColor(Color.rgb(255, 193, 7));
-        countdown.setTextSize(58);
+        countdown.setTextSize(50);
         countdown.setGravity(Gravity.CENTER);
         root.addView(countdown, matchWrap());
 
         status = new TextView(this);
         status.setText("Linterna apagada");
         status.setTextColor(Color.rgb(205, 208, 215));
-        status.setTextSize(17);
+        status.setTextSize(15);
         status.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams statusParams = matchWrap();
-        statusParams.setMargins(0, dp(8), 0, dp(28));
+        statusParams.setMargins(0, 0, 0, dp(10));
         root.addView(status, statusParams);
 
-        minutesInput = new EditText(this);
-        minutesInput.setHint("Minutos");
-        minutesInput.setTextColor(Color.WHITE);
-        minutesInput.setHintTextColor(Color.rgb(145, 148, 156));
-        minutesInput.setTextSize(22);
-        minutesInput.setGravity(Gravity.CENTER);
-        minutesInput.setSingleLine(true);
-        minutesInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+        LinearLayout adjustRow = new LinearLayout(this);
+        adjustRow.setOrientation(LinearLayout.HORIZONTAL);
+        adjustRow.setGravity(Gravity.CENTER);
+
+        Button minusButton = makeControlButton("−");
+        minusButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                applyDuration(Math.max(
+                        MIN_MINUTES,
+                        selectedMinutes - STEP_MINUTES));
+            }
+        });
+        adjustRow.addView(minusButton, new LinearLayout.LayoutParams(
+                dp(64),
+                dp(50)));
+
+        selectedMinutesText = new TextView(this);
+        selectedMinutesText.setText(selectedMinutes + " min");
+        selectedMinutesText.setTextColor(Color.WHITE);
+        selectedMinutesText.setTextSize(24);
+        selectedMinutesText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams selectedParams = new LinearLayout.LayoutParams(
+                0,
+                dp(50),
+                1f);
+        selectedParams.setMargins(dp(8), 0, dp(8), 0);
+        adjustRow.addView(selectedMinutesText, selectedParams);
+
+        Button plusButton = makeControlButton("+");
+        plusButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                applyDuration(Math.min(
+                        MAX_MINUTES,
+                        selectedMinutes + STEP_MINUTES));
+            }
+        });
+        adjustRow.addView(plusButton, new LinearLayout.LayoutParams(
+                dp(64),
+                dp(50)));
+
+        root.addView(adjustRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(64));
-        inputParams.setMargins(0, 0, 0, dp(18));
-        root.addView(minutesInput, inputParams);
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView presetsLabel = new TextView(this);
+        presetsLabel.setText("TIEMPOS PREDEFINIDOS · MINUTOS");
+        presetsLabel.setTextColor(Color.rgb(150, 153, 160));
+        presetsLabel.setTextSize(11);
+        presetsLabel.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams labelParams = matchWrap();
+        labelParams.setMargins(0, dp(10), 0, dp(3));
+        root.addView(presetsLabel, labelParams);
+
+        GridLayout presetGrid = new GridLayout(this);
+        presetGrid.setColumnCount(4);
+        presetGrid.setRowCount(4);
+        presetGrid.setUseDefaultMargins(false);
+        presetGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+
+        for (final int minutes : PRESET_MINUTES) {
+            Button button = new Button(this);
+            button.setText(String.valueOf(minutes));
+            button.setAllCaps(false);
+            button.setTextSize(15);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinHeight(0);
+            button.setMinimumHeight(0);
+            button.setPadding(0, 0, 0, 0);
+            button.setTag(minutes);
+            button.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    applyDuration(minutes);
+                }
+            });
+            presetButtons.add(button);
+
+            GridLayout.LayoutParams presetParams = new GridLayout.LayoutParams();
+            presetParams.width = 0;
+            presetParams.height = dp(43);
+            presetParams.columnSpec = GridLayout.spec(
+                    GridLayout.UNDEFINED,
+                    1f);
+            presetParams.setMargins(dp(3), dp(3), dp(3), dp(3));
+            presetGrid.addView(button, presetParams);
+        }
+        root.addView(presetGrid, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         startButton = new Button(this);
-        startButton.setText("Encender");
         startButton.setAllCaps(false);
-        startButton.setTextSize(18);
+        startButton.setTextSize(17);
         startButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 requestStart();
             }
         });
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(58));
-        root.addView(startButton, buttonParams);
+                dp(50));
+        startParams.setMargins(0, dp(8), 0, 0);
+        root.addView(startButton, startParams);
 
         stopButton = new Button(this);
         stopButton.setText("Apagar");
         stopButton.setAllCaps(false);
-        stopButton.setTextSize(18);
+        stopButton.setTextSize(17);
         stopButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -142,37 +260,49 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(58));
-        stopParams.setMargins(0, dp(12), 0, 0);
+                dp(50));
+        stopParams.setMargins(0, dp(6), 0, 0);
         root.addView(stopButton, stopParams);
 
-        setContentView(root);
+        scrollView.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        setContentView(scrollView);
+        refreshPresetStyles();
+    }
+
+    private Button makeControlButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(28);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(0, 0, 0, 0);
+        return button;
+    }
+
+    private void applyDuration(int minutes) {
+        selectedMinutes = minutes;
+        selectedMinutesText.setText(selectedMinutes + " min");
+        refreshPresetStyles();
+        requestStart();
+    }
+
+    private void refreshPresetStyles() {
+        int selectedColor = Color.rgb(255, 193, 7);
+        int normalColor = Color.rgb(54, 57, 64);
+        for (Button button : presetButtons) {
+            int minutes = (Integer) button.getTag();
+            boolean selected = minutes == selectedMinutes;
+            button.setBackgroundTintList(ColorStateList.valueOf(
+                    selected ? selectedColor : normalColor));
+            button.setTextColor(selected ? Color.BLACK : Color.WHITE);
+        }
     }
 
     private void requestStart() {
-        String raw = minutesInput.getText().toString().trim();
-        if (raw.isEmpty()) {
-            Toast.makeText(this, "Introduce los minutos.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        int minutes;
-        try {
-            minutes = Integer.parseInt(raw);
-        } catch (NumberFormatException e) {
-            Toast.makeText(this, "Minutos no válidos.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (minutes < 1 || minutes > MAX_MINUTES) {
-            Toast.makeText(
-                    this,
-                    "Introduce entre 1 y " + MAX_MINUTES + " minutos.",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        pendingMinutes = minutes;
+        pendingMinutes = selectedMinutes;
         if (checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             requestRequiredPermissions();
@@ -189,7 +319,7 @@ public class MainActivity extends Activity {
         }
 
         pendingMinutes = 0;
-        startTorch(minutes);
+        startTorch(selectedMinutes);
     }
 
     private void requestRequiredPermissions() {
@@ -222,6 +352,7 @@ public class MainActivity extends Activity {
         } else if (checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             pendingMinutes = 0;
+            status.setText("Falta el permiso de cámara");
             Toast.makeText(
                     this,
                     "La app necesita permiso de cámara para controlar la linterna.",
@@ -230,6 +361,9 @@ public class MainActivity extends Activity {
     }
 
     private void startTorch(int minutes) {
+        countdown.setText(formatRemaining(minutes * 60_000L));
+        status.setText("Encendiendo linterna…");
+
         Intent intent = new Intent(this, TorchTimerService.class);
         intent.setAction(TorchTimerService.ACTION_START);
         intent.putExtra(
@@ -240,15 +374,23 @@ public class MainActivity extends Activity {
         } else {
             startService(intent);
         }
-        minutesInput.clearFocus();
-        refreshStatus();
     }
 
     private void stopTorch() {
+        status.setText("Apagando linterna…");
+        stopButton.setEnabled(false);
         Intent intent = new Intent(this, TorchTimerService.class);
         intent.setAction(TorchTimerService.ACTION_STOP);
         startService(intent);
-        refreshStatus();
+    }
+
+    private boolean isTorchActive() {
+        SharedPreferences preferences = getSharedPreferences(
+                TorchTimerService.PREFS,
+                MODE_PRIVATE);
+        return preferences.getBoolean(TorchTimerService.KEY_TORCH_ON, false)
+                && preferences.getLong(TorchTimerService.KEY_END_TIME, 0L)
+                > System.currentTimeMillis();
     }
 
     private void refreshStatus() {
@@ -274,7 +416,9 @@ public class MainActivity extends Activity {
                 : error.isEmpty()
                 ? "Linterna apagada"
                 : error);
-        startButton.setText(torchOn ? "Reiniciar temporizador" : "Encender");
+        startButton.setText(torchOn
+                ? "Reiniciar con " + selectedMinutes + " min"
+                : "Encender " + selectedMinutes + " min");
         stopButton.setEnabled(torchOn);
     }
 

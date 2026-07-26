@@ -7,5 +7,4 @@ build/
 *.idsig
 *.zip
 *.apk
-!LinternaTemporizada-v1.apk
-
+!LinternaTemporizada-v*.apk
