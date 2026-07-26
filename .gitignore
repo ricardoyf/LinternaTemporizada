@@ -1,0 +1,11 @@
+build/
+.local/
+.idea/
+*.iml
+*.jks
+*.keystore
+*.idsig
+*.zip
+*.apk
+!LinternaTemporizada-v1.apk
+
