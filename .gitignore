@@ -1,10 +1,6 @@
 build/
 .local/
-.idea/
-*.iml
-*.jks
-*.keystore
 *.idsig
 *.zip
 *.apk
-!LinternaTemporizada-v*.apk
+!LinternaTemporizada-v5.apk

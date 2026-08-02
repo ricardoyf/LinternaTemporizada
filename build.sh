@@ -7,7 +7,7 @@ BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-35.0.0}"
 ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-34}"
 BUILD_DIR="$PROJECT_DIR/build"
 KEYSTORE="${KEYSTORE_PATH:-$PROJECT_DIR/.local/debug.keystore}"
-APK="$BUILD_DIR/LinternaTemporizada-v2.apk"
+APK="$BUILD_DIR/LinternaTemporizada-v5.apk"
 
 if [[ -z "$SDK_DIR" ]]; then
   echo "Define ANDROID_SDK_ROOT o ANDROID_HOME." >&2

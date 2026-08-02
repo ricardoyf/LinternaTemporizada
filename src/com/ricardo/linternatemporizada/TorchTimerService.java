@@ -24,21 +24,26 @@ public class TorchTimerService extends Service {
             "com.ricardo.linternatemporizada.action.START";
     public static final String ACTION_STOP =
             "com.ricardo.linternatemporizada.action.STOP";
+    public static final String ACTION_DELAY_START =
+            "com.ricardo.linternatemporizada.action.DELAY_START";
     public static final String EXTRA_DURATION_MS = "duration_ms";
 
     public static final String PREFS = "linterna_temporizada_estado";
     public static final String KEY_TORCH_ON = "torch_on";
+    public static final String KEY_DELAY_ON = "delay_on";
     public static final String KEY_END_TIME = "end_time";
     public static final String KEY_ERROR = "error";
 
     private static final String CHANNEL_ID = "linterna_temporizada";
     private static final int NOTIFICATION_ID = 73;
+    private static final long DEFAULT_LIGHT_DURATION_MS = 15L * 60L * 1000L;
 
     private CameraManager cameraManager;
     private String cameraId;
     private CountDownTimer countDownTimer;
     private PowerManager.WakeLock wakeLock;
     private boolean torchRequested;
+    private boolean delayRequested;
 
     @Override
     public void onCreate() {
@@ -63,10 +68,27 @@ public class TorchTimerService extends Service {
             }
         }
 
+        if (ACTION_DELAY_START.equals(action)) {
+            long duration = intent.getLongExtra(EXTRA_DURATION_MS, 0L);
+            if (duration > 0L) {
+                startDelay(duration);
+                return START_STICKY;
+            }
+        }
+
         SharedPreferences preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean shouldResume = preferences.getBoolean(KEY_TORCH_ON, false);
+        boolean shouldResumeDelay = preferences.getBoolean(KEY_DELAY_ON, false);
         long endTime = preferences.getLong(KEY_END_TIME, 0L);
         long remaining = endTime - System.currentTimeMillis();
+        if (shouldResumeDelay && remaining > 0L) {
+            startDelay(remaining);
+            return START_STICKY;
+        }
+        if (shouldResumeDelay) {
+            startSession(DEFAULT_LIGHT_DURATION_MS);
+            return START_STICKY;
+        }
         if (shouldResume && remaining > 0L) {
             startSession(remaining);
             return START_STICKY;
@@ -79,16 +101,18 @@ public class TorchTimerService extends Service {
     private void startSession(long durationMs) {
         cancelTimer();
         releaseWakeLock();
+        delayRequested = false;
 
         long endTime = System.currentTimeMillis() + durationMs;
         getSharedPreferences(PREFS, MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_TORCH_ON, false)
+                .putBoolean(KEY_DELAY_ON, false)
                 .putLong(KEY_END_TIME, endTime)
                 .putString(KEY_ERROR, "")
                 .apply();
 
-        Notification notification = buildNotification(durationMs);
+        Notification notification = buildNotification(durationMs, false);
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
                     NOTIFICATION_ID,
@@ -129,6 +153,42 @@ public class TorchTimerService extends Service {
         countDownTimer.start();
     }
 
+    private void startDelay(long durationMs) {
+        cancelTimer();
+        cleanupTorchOnly();
+        delayRequested = true;
+
+        long endTime = System.currentTimeMillis() + durationMs;
+        getSharedPreferences(PREFS, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_TORCH_ON, false)
+                .putBoolean(KEY_DELAY_ON, true)
+                .putLong(KEY_END_TIME, endTime)
+                .putString(KEY_ERROR, "")
+                .apply();
+
+        startForeground(NOTIFICATION_ID, buildNotification(durationMs, true));
+        acquireWakeLock(durationMs + 60_000L);
+
+        countDownTimer = new CountDownTimer(durationMs, 1000L) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                updateNotification(millisUntilFinished);
+            }
+
+            @Override
+            public void onFinish() {
+                countDownTimer = null;
+                getSharedPreferences(PREFS, MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_DELAY_ON, false)
+                        .apply();
+                startSession(DEFAULT_LIGHT_DURATION_MS);
+            }
+        };
+        countDownTimer.start();
+    }
+
     private String findTorchCameraId() throws CameraAccessException {
         String fallback = null;
         for (String id : cameraManager.getCameraIdList()) {
@@ -152,7 +212,7 @@ public class TorchTimerService extends Service {
                 "No hay cámara con flash");
     }
 
-    private Notification buildNotification(long remainingMs) {
+    private Notification buildNotification(long remainingMs, boolean delayMode) {
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent openPendingIntent = PendingIntent.getActivity(
                 this,
@@ -173,8 +233,10 @@ public class TorchTimerService extends Service {
                 : new Notification.Builder(this);
         return builder
                 .setSmallIcon(com.ricardo.linternatemporizada.R.drawable.ic_flashlight)
-                .setContentTitle("Linterna encendida")
-                .setContentText("Se apagará en " + formatRemaining(remainingMs))
+                .setContentTitle(delayMode ? "Alarma de linterna activa" : "Linterna encendida")
+                .setContentText(delayMode
+                        ? "Se encenderá en " + formatRemaining(remainingMs)
+                        : "Se apagará en " + formatRemaining(remainingMs))
                 .setContentIntent(openPendingIntent)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -188,7 +250,7 @@ public class TorchTimerService extends Service {
     private void updateNotification(long remainingMs) {
         NotificationManager manager =
                 (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        manager.notify(NOTIFICATION_ID, buildNotification(remainingMs));
+        manager.notify(NOTIFICATION_ID, buildNotification(remainingMs, delayRequested));
     }
 
     private void createNotificationChannel() {
@@ -231,6 +293,7 @@ public class TorchTimerService extends Service {
         getSharedPreferences(PREFS, MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_TORCH_ON, false)
+                .putBoolean(KEY_DELAY_ON, false)
                 .putLong(KEY_END_TIME, 0L)
                 .putString(KEY_ERROR, message)
                 .apply();
@@ -243,6 +306,7 @@ public class TorchTimerService extends Service {
         getSharedPreferences(PREFS, MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_TORCH_ON, false)
+                .putBoolean(KEY_DELAY_ON, false)
                 .putLong(KEY_END_TIME, 0L)
                 .putString(KEY_ERROR, "")
                 .apply();
@@ -252,6 +316,12 @@ public class TorchTimerService extends Service {
 
     private void cleanupTorch() {
         cancelTimer();
+        cleanupTorchOnly();
+        delayRequested = false;
+        releaseWakeLock();
+    }
+
+    private void cleanupTorchOnly() {
         if (torchRequested && cameraManager != null && cameraId != null) {
             try {
                 cameraManager.setTorchMode(cameraId, false);
@@ -259,7 +329,6 @@ public class TorchTimerService extends Service {
             }
         }
         torchRequested = false;
-        releaseWakeLock();
     }
 
     private String formatRemaining(long milliseconds) {

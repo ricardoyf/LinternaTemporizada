@@ -14,9 +14,11 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -27,11 +29,12 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 41;
     private static final int DEFAULT_MINUTES = 15;
-    private static final int MIN_MINUTES = 5;
+    private static final int MIN_MINUTES = 1;
     private static final int MAX_MINUTES = 1440;
-    private static final int STEP_MINUTES = 5;
+    private static final int STEP_MINUTES = 1;
     private static final String STATE_SELECTED_MINUTES = "selected_minutes";
     private static final int[] PRESET_MINUTES = {
+            1, 2, 3, 4,
             5, 10, 15, 20,
             25, 30, 35, 40,
             45, 50, 55, 60,
@@ -53,8 +56,11 @@ public class MainActivity extends Activity {
     private TextView selectedMinutesText;
     private Button startButton;
     private Button stopButton;
+    private Switch alarmSwitch;
+    private boolean suppressAlarmSwitch;
     private int selectedMinutes = DEFAULT_MINUTES;
     private int pendingMinutes;
+    private boolean pendingAlarmMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,7 +73,7 @@ public class MainActivity extends Activity {
         buildUi();
         refreshStatus();
 
-        if (savedInstanceState == null && !isTorchActive()) {
+        if (savedInstanceState == null && !isTorchActive() && !isAlarmActive()) {
             countdown.setText(formatRemaining(DEFAULT_MINUTES * 60_000L));
             status.setText("Iniciando linterna…");
             handler.post(new Runnable() {
@@ -186,6 +192,24 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        alarmSwitch = new Switch(this);
+        alarmSwitch.setText("Encender al terminar");
+        alarmSwitch.setTextColor(Color.WHITE);
+        alarmSwitch.setTextSize(17);
+        alarmSwitch.setPadding(0, dp(8), 0, dp(4));
+        alarmSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (suppressAlarmSwitch) return;
+                if (isChecked) {
+                    requestDelayStart();
+                } else {
+                    requestStart();
+                }
+            }
+        });
+        root.addView(alarmSwitch, matchWrap());
+
         TextView presetsLabel = new TextView(this);
         presetsLabel.setText("TIEMPOS PREDEFINIDOS · MINUTOS");
         presetsLabel.setTextColor(Color.rgb(150, 153, 160));
@@ -197,7 +221,7 @@ public class MainActivity extends Activity {
 
         GridLayout presetGrid = new GridLayout(this);
         presetGrid.setColumnCount(4);
-        presetGrid.setRowCount(4);
+        presetGrid.setRowCount(5);
         presetGrid.setUseDefaultMargins(false);
         presetGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
 
@@ -286,7 +310,11 @@ public class MainActivity extends Activity {
         selectedMinutes = minutes;
         selectedMinutesText.setText(selectedMinutes + " min");
         refreshPresetStyles();
-        requestStart();
+        if (isAlarmActive()) {
+            requestDelayStart();
+        } else {
+            requestStart();
+        }
     }
 
     private void refreshPresetStyles() {
@@ -302,6 +330,7 @@ public class MainActivity extends Activity {
     }
 
     private void requestStart() {
+        pendingAlarmMode = false;
         pendingMinutes = selectedMinutes;
         if (checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -319,7 +348,31 @@ public class MainActivity extends Activity {
         }
 
         pendingMinutes = 0;
+        setAlarmSwitchChecked(false);
         startTorch(selectedMinutes);
+    }
+
+    private void requestDelayStart() {
+        pendingAlarmMode = true;
+        pendingMinutes = selectedMinutes;
+        if (checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestRequiredPermissions();
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQUEST_PERMISSIONS);
+            return;
+        }
+
+        pendingMinutes = 0;
+        setAlarmSwitchChecked(true);
+        startDelay(selectedMinutes);
     }
 
     private void requestRequiredPermissions() {
@@ -347,8 +400,14 @@ public class MainActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED
                 && pendingMinutes > 0) {
             int minutes = pendingMinutes;
+            boolean alarm = pendingAlarmMode;
             pendingMinutes = 0;
-            startTorch(minutes);
+            pendingAlarmMode = false;
+            if (alarm) {
+                startDelay(minutes);
+            } else {
+                startTorch(minutes);
+            }
         } else if (checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             pendingMinutes = 0;
@@ -376,6 +435,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void startDelay(int minutes) {
+        countdown.setText(formatRemaining(minutes * 60_000L));
+        status.setText("Alarma activa: linterna apagada");
+
+        Intent intent = new Intent(this, TorchTimerService.class);
+        intent.setAction(TorchTimerService.ACTION_DELAY_START);
+        intent.putExtra(
+                TorchTimerService.EXTRA_DURATION_MS,
+                minutes * 60_000L);
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(intent);
+        } else {
+            startService(intent);
+        }
+    }
+
     private void stopTorch() {
         status.setText("Apagando linterna…");
         stopButton.setEnabled(false);
@@ -393,12 +468,24 @@ public class MainActivity extends Activity {
                 > System.currentTimeMillis();
     }
 
+    private boolean isAlarmActive() {
+        SharedPreferences preferences = getSharedPreferences(
+                TorchTimerService.PREFS,
+                MODE_PRIVATE);
+        return preferences.getBoolean(TorchTimerService.KEY_DELAY_ON, false)
+                && preferences.getLong(TorchTimerService.KEY_END_TIME, 0L)
+                > System.currentTimeMillis();
+    }
+
     private void refreshStatus() {
         SharedPreferences preferences = getSharedPreferences(
                 TorchTimerService.PREFS,
                 MODE_PRIVATE);
         boolean torchOn = preferences.getBoolean(
                 TorchTimerService.KEY_TORCH_ON,
+                false);
+        boolean alarmOn = preferences.getBoolean(
+                TorchTimerService.KEY_DELAY_ON,
                 false);
         long endTime = preferences.getLong(
                 TorchTimerService.KEY_END_TIME,
@@ -407,19 +494,32 @@ public class MainActivity extends Activity {
                 TorchTimerService.KEY_ERROR,
                 "");
 
-        long remaining = torchOn
+        long remaining = (torchOn || alarmOn)
                 ? Math.max(0L, endTime - System.currentTimeMillis())
                 : 0L;
         countdown.setText(formatRemaining(remaining));
-        status.setText(torchOn
+        status.setText(alarmOn
+                ? "Alarma activa: encenderá al llegar a cero"
+                : torchOn
                 ? "Linterna encendida"
                 : error.isEmpty()
                 ? "Linterna apagada"
                 : error);
-        startButton.setText(torchOn
+        startButton.setText(alarmOn
+                ? "Encender ahora"
+                : torchOn
                 ? "Reiniciar con " + selectedMinutes + " min"
                 : "Encender " + selectedMinutes + " min");
-        stopButton.setEnabled(torchOn);
+        stopButton.setText(alarmOn ? "Cancelar alarma" : "Apagar");
+        stopButton.setEnabled(torchOn || alarmOn);
+        setAlarmSwitchChecked(alarmOn);
+    }
+
+    private void setAlarmSwitchChecked(boolean checked) {
+        if (alarmSwitch == null || alarmSwitch.isChecked() == checked) return;
+        suppressAlarmSwitch = true;
+        alarmSwitch.setChecked(checked);
+        suppressAlarmSwitch = false;
     }
 
     private String formatRemaining(long milliseconds) {
