@@ -1,3 +1,9 @@
+<!-- app-release:start -->
+[**Descargar APK v5.0**](https://github.com/ricardoyf/LinternaTemporizada/releases/download/v5.0/LinternaTemporizada-v5.0.apk) · [SHA-256](https://github.com/ricardoyf/LinternaTemporizada/releases/download/v5.0/LinternaTemporizada-v5.0.apk.sha256)
+
+`e87cf33ed5f2b4d2959651045fd932839853582b20eb13350e60b56947cb14e0`
+<!-- app-release:end -->
+
 # LinternaTemporizada v5
 
 Aplicación Android mínima para encender la linterna con una cuenta atrás y apagarla automáticamente.
